@@ -134,7 +134,7 @@ def upload():
     arquivo = request.files.get("arquivo")
 
     if not arquivo or not arquivo.filename:
-        flash("Escolha uma imagem antes de enviar.", "error")
+        flash("Escolha um arquivo antes de enviar.", "error")
         return redirect(url_for("index"))
 
     nome_blob = secure_filename(arquivo.filename)

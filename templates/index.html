@@ -106,11 +106,11 @@
         {% if acesso_liberado %}
             <section class="panel upload">
                 <div>
-                    <h2>Enviar uma imagem</h2>
+                    <h2>Enviar um arquivo</h2>
                     <p>Selecione um arquivo diretamente do seu computador.</p>
                 </div>
                 <form action="{{ url_for('upload') }}" method="post" enctype="multipart/form-data">
-                    <input type="file" name="arquivo" accept="image/*" required>
+                    <input type="file" name="arquivo" required>
                     <button type="submit">Enviar arquivo</button>
                 </form>
             </section>
