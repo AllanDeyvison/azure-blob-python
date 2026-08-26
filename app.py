@@ -45,6 +45,21 @@ access_log_by_day_table = table_service_client.get_table_client(ACCESS_LOG_BY_DA
 app = Flask(__name__)
 app.secret_key = os.getenv("FLASK_SECRET_KEY", "chave-local-desenvolvimento")
 
+
+def usuario_logado():
+    return session.get("usuario")
+
+
+def exigir_acesso():
+    if usuario_logado():
+        return None
+
+    mensagem = "Informe seu nome para continuar."
+    if request.accept_mimetypes.accept_html or not request.is_json:
+        flash(mensagem, "error")
+        return redirect(url_for("login"))
+    return jsonify({"erro": mensagem}), 401
+
 def criar_recursos_azure():
     try:
         if not container_client.exists():
@@ -76,19 +91,19 @@ def criar_recursos_azure():
 
 @app.get("/")
 def index():
+    if not usuario_logado():
+        return redirect(url_for("login"))
+
     id_usuario_consulta = (request.args.get("id_usuario") or "").strip()
     mostrar_hoje = request.args.get("mostrar_hoje") == "1"
-    acesso_liberado = bool(session.get("acesso"))
     acessos_usuario = []
     acessos_hoje = []
 
-    arquivos = []
-    if acesso_liberado:
-        try:
-            arquivos = list(container_client.list_blobs())
-        except AzureError as erro:
-            flash(f"Não foi possível listar os arquivos: {erro}", "error")
-            arquivos = []
+    try:
+        arquivos = list(container_client.list_blobs())
+    except AzureError as erro:
+        flash(f"Não foi possível listar os arquivos: {erro}", "error")
+        arquivos = []
 
     if id_usuario_consulta:
         try:
@@ -110,19 +125,42 @@ def index():
         acessos_usuario=acessos_usuario,
         mostrar_hoje=mostrar_hoje,
         acessos_hoje=acessos_hoje,
-        acesso_liberado=acesso_liberado,
+        usuario=usuario_logado(),
     )
 
 
-def exigir_acesso():
-    if session.get("acesso"):
-        return None
+@app.route("/login", methods=["GET", "POST"])
+def login():
+    if request.method == "GET":
+        return render_template("index.html", login=True, container=CONTAINER_NAME)
 
-    mensagem = "Registre uma ENTRADA antes de acessar os arquivos."
-    if request.accept_mimetypes.accept_html or not request.is_json:
-        flash(mensagem, "error")
-        return redirect(url_for("index"))
-    return jsonify({"erro": mensagem}), 403
+    nome_usuario = (request.form.get("usuario") or "").strip()
+    if not nome_usuario:
+        flash("Informe seu nome para continuar.", "error")
+        return render_template("index.html", login=True, container=CONTAINER_NAME), 400
+
+    try:
+        registrar_acesso(nome_usuario, "WEB", "ENTRADA")
+    except AzureError:
+        flash("Nao foi possivel registrar a entrada no Table Storage.", "error")
+        return render_template("index.html", login=True, container=CONTAINER_NAME), 503
+
+    session.clear()
+    session["usuario"] = nome_usuario
+    flash(f"Entrada registrada. Bem-vindo, {nome_usuario}.", "success")
+    return redirect(url_for("index"))
+
+
+@app.get("/logout")
+def logout():
+    nome_usuario = usuario_logado()
+    if nome_usuario:
+        try:
+            registrar_acesso(nome_usuario, "WEB", "SAIDA")
+        except AzureError:
+            flash("A sessao foi encerrada, mas nao foi possivel registrar a saida.", "error")
+    session.clear()
+    return redirect(url_for("login"))
 
 
 @app.post("/upload")
@@ -156,7 +194,7 @@ def upload():
             nome_blob=nome_blob,
             tipo_arquivo=arquivo.content_type or "application/octet-stream",
             tamanho=arquivo.content_length or 0,
-            usuario="Usuario01"
+            usuario=usuario_logado(),
         )
 
         flash(f"'{nome_blob}' enviado com sucesso.", "success")
@@ -180,7 +218,8 @@ def registrar_log_upload(
     nome_blob,
     tipo_arquivo,
     tamanho,
-    usuario="Usuario01"
+    usuario,
+    acao="UPLOAD",
 ):
     agora = datetime.now(timezone.utc)
 
@@ -191,7 +230,7 @@ def registrar_log_upload(
         "FileType": tipo_arquivo,
         "FileSize": tamanho,
         "BlobName": nome_blob,
-        "Action": "UPLOAD",
+        "Action": acao,
         "UserId": usuario,
         "DateTime": agora.isoformat(),
     }
@@ -256,64 +295,12 @@ def registrar_acesso(id_usuario, id_local, tipo_acesso):
     return entidade_principal
 
 
-@app.post("/acesso")
-def criar_acesso():
-    json_request = request.is_json
-    dados = request.get_json(silent=True) if json_request else request.form
-    id_usuario = (dados.get("id_usuario") or "").strip()
-    id_local = (dados.get("id_local") or "").strip()
-    tipo_acesso = (dados.get("tipo_acesso") or "").strip().upper()
-
-    if not id_usuario or not id_local or not tipo_acesso:
-        mensagem = "Informe ID do usuario, ID do local e tipo de acesso."
-        if json_request:
-            return jsonify({"erro": mensagem}), 400
-        flash(mensagem, "error")
-        return redirect(url_for("index", id_usuario=id_usuario))
-
-    if tipo_acesso not in {"ENTRADA", "SAIDA"}:
-        mensagem = "Tipo de acesso invalido. Use ENTRADA ou SAIDA."
-        if json_request:
-            return jsonify({"erro": mensagem}), 400
-        flash(mensagem, "error")
-        return redirect(url_for("index", id_usuario=id_usuario))
-
-    try:
-        entidade = registrar_acesso(id_usuario, id_local, tipo_acesso)
-    except AzureError:
-        mensagem = "Erro ao registrar acesso."
-        if json_request:
-            return jsonify({"erro": mensagem}), 503
-        flash(mensagem, "error")
-        return redirect(url_for("index", id_usuario=id_usuario))
-
-    if not json_request:
-        if tipo_acesso == "ENTRADA":
-            session["acesso"] = {
-                "id_usuario": id_usuario,
-                "id_local": id_local,
-            }
-        else:
-            session.pop("acesso", None)
-        flash("Acesso registrado com sucesso.", "success")
-        return redirect(url_for("index", id_usuario=id_usuario, mostrar_hoje="1"))
-
-    if tipo_acesso == "ENTRADA":
-        session["acesso"] = {
-            "id_usuario": id_usuario,
-            "id_local": id_local,
-        }
-    else:
-        session.pop("acesso", None)
-
-    return jsonify({
-        "mensagem": "Acesso registrado com sucesso.",
-        "acesso": dict(entidade),
-    }), 201
-
-
 @app.get("/acessos/<id_usuario>")
 def listar_acessos_usuario(id_usuario):
+    bloqueio = exigir_acesso()
+    if bloqueio:
+        return bloqueio
+
     try:
         acessos = consultar_acessos_usuario(id_usuario)
     except AzureError:
@@ -330,6 +317,10 @@ def listar_acessos_usuario(id_usuario):
 
 @app.get("/acessos-hoje")
 def listar_acessos_hoje():
+    bloqueio = exigir_acesso()
+    if bloqueio:
+        return bloqueio
+
     data_consulta = request.args.get("data") or datetime.now(timezone.utc).date().isoformat()
 
     try:
@@ -343,14 +334,11 @@ def listar_acessos_hoje():
         }), 503
 
     if request.accept_mimetypes.accept_html:
-        acesso_liberado = bool(session.get("acesso"))
-        arquivos = []
-        if acesso_liberado:
-            try:
-                arquivos = list(container_client.list_blobs())
-            except AzureError as erro:
-                flash(f"NÃ£o foi possÃ­vel listar os arquivos: {erro}", "error")
-                arquivos = []
+        try:
+            arquivos = list(container_client.list_blobs())
+        except AzureError as erro:
+            flash(f"NÃ£o foi possÃ­vel listar os arquivos: {erro}", "error")
+            arquivos = []
 
         return render_template(
             "index.html",
@@ -360,7 +348,7 @@ def listar_acessos_hoje():
             acessos_usuario=[],
             mostrar_hoje=True,
             acessos_hoje=acessos,
-            acesso_liberado=acesso_liberado,
+            usuario=usuario_logado(),
         )
 
     return jsonify({
@@ -377,7 +365,18 @@ def download(nome_blob):
         return bloqueio
 
     try:
-        dados = container_client.get_blob_client(nome_blob).download_blob().readall()
+        blob_client = container_client.get_blob_client(nome_blob)
+        propriedades = blob_client.get_blob_properties()
+        dados = blob_client.download_blob().readall()
+        log_criado = registrar_log_upload(
+            nome_blob=nome_blob,
+            tipo_arquivo=propriedades.content_settings.content_type or "application/octet-stream",
+            tamanho=propriedades.size or len(dados),
+            usuario=usuario_logado(),
+            acao="DOWNLOAD",
+        )
+        if not log_criado:
+            flash("O arquivo foi baixado, mas nao foi possivel gravar o log.", "error")
         return send_file(
             io.BytesIO(dados),
             as_attachment=True,
