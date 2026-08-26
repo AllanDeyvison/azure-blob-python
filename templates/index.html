@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Azure Blob Storage</title>
+    <style>
+        :root {
+            --ink: #182230;
+            --muted: #667085;
+            --line: #d9e0e8;
+            --paper: #f5f7fa;
+            --white: #ffffff;
+            --blue: #1769aa;
+            --blue-dark: #0f4c81;
+            --green: #18794e;
+            --red: #b42318;
+        }
+        * { box-sizing: border-box; }
+        body {
+            margin: 0;
+            color: var(--ink);
+            background: var(--paper);
+            font-family: Georgia, 'Times New Roman', serif;
+        }
+        main { width: min(920px, calc(100% - 32px)); margin: 0 auto; padding: 48px 0 64px; }
+        .eyebrow { color: var(--blue); font: 700 12px/1.2 Arial, sans-serif; letter-spacing: 1.5px; text-transform: uppercase; }
+        h1 { margin: 10px 0 8px; font-size: clamp(34px, 6vw, 58px); line-height: 1; font-weight: 500; }
+        .subtitle { margin: 0 0 34px; color: var(--muted); font: 16px/1.5 Arial, sans-serif; }
+        .panel { padding: 26px; background: var(--white); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 10px 30px rgba(24, 34, 48, .06); }
+        .upload { display: flex; align-items: center; justify-content: space-between; gap: 20px; border-left: 5px solid var(--blue); }
+        .upload h2 { margin: 0 0 6px; font-size: 23px; font-weight: 500; }
+        .upload p { margin: 0; color: var(--muted); font: 14px/1.45 Arial, sans-serif; }
+        input[type=file] { max-width: 100%; font: 14px Arial, sans-serif; }
+        button, .download { display: inline-block; border: 0; border-radius: 5px; padding: 12px 18px; color: #fff; background: var(--blue); font: 700 14px Arial, sans-serif; text-decoration: none; cursor: pointer; }
+        button:hover, .download:hover { background: var(--blue-dark); }
+        .files { margin-top: 28px; padding: 0; overflow: hidden; }
+        .files-header { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; padding: 22px 26px; border-bottom: 1px solid var(--line); }
+        .files h2 { margin: 0; font-size: 23px; font-weight: 500; }
+        .count { color: var(--muted); font: 13px Arial, sans-serif; }
+        .file-row { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 17px 26px; border-bottom: 1px solid var(--line); }
+        .file-row:last-child { border-bottom: 0; }
+        .file-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 17px; }
+        .file-size { margin-top: 4px; color: var(--muted); font: 12px Arial, sans-serif; }
+        .empty { padding: 30px 26px; color: var(--muted); font: 14px Arial, sans-serif; }
+        .message { margin: 0 0 18px; padding: 12px 15px; border-radius: 5px; font: 14px Arial, sans-serif; }
+        .message.success { color: var(--green); background: #eaf7ef; }
+        .message.error { color: var(--red); background: #fef0ef; }
+        .access { margin-top: 28px; }
+        .access h2 { margin: 0 0 16px; font-size: 23px; font-weight: 500; }
+        .access-form { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; align-items: end; }
+        .access-form.lookup { grid-template-columns: 1fr auto; }
+        label { display: block; margin-bottom: 6px; color: var(--muted); font: 700 12px/1.2 Arial, sans-serif; text-transform: uppercase; }
+        input[type=text], select { width: 100%; border: 1px solid var(--line); border-radius: 5px; padding: 11px 12px; color: var(--ink); background: var(--white); font: 14px Arial, sans-serif; }
+        .table-wrap { margin-top: 18px; overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; }
+        table { width: 100%; border-collapse: collapse; font: 14px Arial, sans-serif; }
+        th, td { padding: 12px 14px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
+        th { color: var(--muted); background: #f8fafc; font-size: 12px; text-transform: uppercase; }
+        tr:last-child td { border-bottom: 0; }
+        .today-actions { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+        @media (max-width: 620px) {
+            main { padding-top: 30px; }
+            .panel { padding: 20px; }
+            .upload, .file-row, .today-actions { align-items: stretch; flex-direction: column; }
+            .access-form, .access-form.lookup { grid-template-columns: 1fr; }
+            button, .download { width: 100%; text-align: center; }
+            .files-header { padding: 20px; }
+            .file-row { padding: 16px 20px; }
+        }
+    </style>
+</head>
+<body>
+    <main>
+        <div class="eyebrow">Azure Blob Storage / {{ container }}</div>
+        <h1>Seus arquivos, em um só lugar.</h1>
+        <p class="subtitle">Envie imagens para a nuvem e baixe uma cópia quando precisar.</p>
+
+        {% with mensagens = get_flashed_messages(with_categories=true) %}
+            {% for categoria, mensagem in mensagens %}
+                <div class="message {{ categoria }}">{{ mensagem }}</div>
+            {% endfor %}
+        {% endwith %}
+
+        <section class="panel access">
+            <h2>Registrar Acesso</h2>
+            <form class="access-form" action="{{ url_for('criar_acesso') }}" method="post">
+                <div>
+                    <label for="id_usuario_registro">ID Usuario</label>
+                    <input id="id_usuario_registro" type="text" name="id_usuario" value="{{ id_usuario_consulta }}" placeholder="User123" required>
+                </div>
+                <div>
+                    <label for="id_local">ID Local</label>
+                    <input id="id_local" type="text" name="id_local" placeholder="LAB01" required>
+                </div>
+                <div>
+                    <label for="tipo_acesso">Tipo de Acesso</label>
+                    <select id="tipo_acesso" name="tipo_acesso" required>
+                        <option value="ENTRADA">ENTRADA</option>
+                        <option value="SAIDA">SAIDA</option>
+                    </select>
+                </div>
+                <button type="submit">Registrar Acesso</button>
+            </form>
+        </section>
+
+        {% if acesso_liberado %}
+            <section class="panel upload">
+                <div>
+                    <h2>Enviar uma imagem</h2>
+                    <p>Selecione um arquivo diretamente do seu computador.</p>
+                </div>
+                <form action="{{ url_for('upload') }}" method="post" enctype="multipart/form-data">
+                    <input type="file" name="arquivo" accept="image/*" required>
+                    <button type="submit">Enviar arquivo</button>
+                </form>
+            </section>
+
+            <section class="panel files">
+                <div class="files-header">
+                    <h2>Arquivos armazenados</h2>
+                    <span class="count">{{ arquivos|length }} arquivo(s)</span>
+                </div>
+                {% if arquivos %}
+                    {% for arquivo in arquivos %}
+                        <div class="file-row">
+                            <div>
+                                <div class="file-name" title="{{ arquivo.name }}">{{ arquivo.name }}</div>
+                                <div class="file-size">{{ arquivo.size }} bytes</div>
+                            </div>
+                            <a class="download" href="{{ url_for('download', nome_blob=arquivo.name) }}">Baixar</a>
+                        </div>
+                    {% endfor %}
+                {% else %}
+                    <div class="empty">Nenhum arquivo encontrado neste container.</div>
+                {% endif %}
+            </section>
+        {% endif %}
+
+        <section class="panel access">
+            <h2>Logs de Acesso</h2>
+            <form class="access-form lookup" action="{{ url_for('index') }}" method="get">
+                <div>
+                    <label for="id_usuario_consulta">ID Usuario</label>
+                    <input id="id_usuario_consulta" type="text" name="id_usuario" value="{{ id_usuario_consulta }}" placeholder="User123" required>
+                </div>
+                <button type="submit">Consultar acessos</button>
+            </form>
+
+            {% if id_usuario_consulta %}
+                <div class="table-wrap">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Usuario</th>
+                                <th>Local</th>
+                                <th>Tipo</th>
+                                <th>Data/Hora</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for acesso in acessos_usuario %}
+                                <tr>
+                                    <td>{{ acesso.IdUsuario }}</td>
+                                    <td>{{ acesso.IdLocal }}</td>
+                                    <td>{{ acesso.TipoAcesso }}</td>
+                                    <td>{{ acesso.DataHora }}</td>
+                                </tr>
+                            {% else %}
+                                <tr>
+                                    <td colspan="4">Nenhum acesso encontrado para este usuario.</td>
+                                </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+                <p class="count">Quantidade de acessos: {{ acessos_usuario|length }}</p>
+            {% endif %}
+        </section>
+
+        <section class="panel access">
+            <div class="today-actions">
+                <h2>Quem entrou hoje?</h2>
+                <form action="{{ url_for('listar_acessos_hoje') }}" method="get">
+                    <button type="submit">Consultar acessos de hoje</button>
+                </form>
+            </div>
+
+            {% if mostrar_hoje %}
+                <div class="table-wrap">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Usuario</th>
+                                <th>Local</th>
+                                <th>Tipo</th>
+                                <th>Data/Hora</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for acesso in acessos_hoje %}
+                                <tr>
+                                    <td>{{ acesso.IdUsuario }}</td>
+                                    <td>{{ acesso.IdLocal }}</td>
+                                    <td>{{ acesso.TipoAcesso }}</td>
+                                    <td>{{ acesso.DataHora }}</td>
+                                </tr>
+                            {% else %}
+                                <tr>
+                                    <td colspan="4">Nenhuma entrada encontrada hoje.</td>
+                                </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+                <p class="count">Total de entradas hoje: {{ acessos_hoje|length }}</p>
+            {% endif %}
+        </section>
+    </main>
+</body>
+</html>
